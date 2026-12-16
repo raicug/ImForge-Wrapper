@@ -1,0 +1,11 @@
+/build/
+/build-*/
+/out/
+/.vs/
+/.idea/
+/cmake-build-*/
+CMakeUserPresets.json
+imgui.ini
+*.user
+*.suo
+/build-dep/

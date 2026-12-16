@@ -1,0 +1,465 @@
+#include <imforge/widgets.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <numbers>
+#include <type_traits>
+
+namespace imforge {
+namespace {
+constexpr float pi = std::numbers::pi_v<float>;
+
+float clamp_unit(float value) noexcept { return std::isfinite(value) ? std::clamp(value, 0.f, 1.f) : 0.f; }
+
+float height(const control_style& s) noexcept { return std::max(s.height, ImGui::GetFontSize() + s.padding.y * 2.f); }
+float text_width(std::string_view value) noexcept { return value.empty() ? 0.f : ImGui::CalcTextSize(value.data(), value.data() + value.size()).x; }
+
+void frame(const painter& draw, const item_state& item, const control_style& s, color fill) {
+    draw.fill_rect(item.bounds, fill, s.rounding);
+    const color border = item.focused ? s.accent : s.border;
+    if (s.border_width > 0.f) draw.stroke_rect(item.bounds.inset(s.border_width * .5f), border, std::max(0.f, s.rounding - s.border_width * .5f), s.border_width);
+}
+
+color interaction_fill(const item_state& item, const control_style& s) noexcept {
+    return item.active ? s.active : item.hovered ? s.hovered : s.fill;
+}
+
+void focus_ring(const painter& draw, const item_state& item, const control_style& s) {
+    if (item.focused) draw.stroke_rect(item.bounds.inset(.5f), s.accent, s.rounding);
+}
+
+int direction(const item_state& item) {
+    if (!item.focused) return 0;
+    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow) || ImGui::IsKeyPressed(ImGuiKey_DownArrow)) return -1;
+    if (ImGui::IsKeyPressed(ImGuiKey_RightArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow)) return 1;
+    return 0;
+}
+
+bool mouse_drag(const item_state& item) noexcept {
+    return item.active && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+}
+
+float fraction(double value, double min, double max) noexcept {
+    if (max <= min || !std::isfinite(value)) return 0.f;
+    return clamp_unit(static_cast<float>((value - min) / (max - min)));
+}
+
+rect slider_track(rect bounds, const control_style& s) noexcept {
+    const float pad = std::min(std::max(0.f, s.padding.x), std::max(0.f, bounds.width() * .25f));
+    const float h = std::min(5.f, std::max(1.f, bounds.height() * .2f));
+    const float y = std::max(bounds.min.y, bounds.max.y - s.padding.y - h - 2.f);
+    return rect::from_size({bounds.min.x + pad, y}, {std::max(1.f, bounds.width() - pad * 2.f), h});
+}
+
+void slider_draw(const item_state& item, std::string_view name, std::string_view value, float low, float high, bool range, const control_style& s) {
+    if (!item.visible) return;
+    painter draw;
+    const rect track = slider_track(item.bounds, s);
+    const rect captions{{track.min.x, item.bounds.min.y}, {track.max.x, std::max(item.bounds.min.y, track.min.y - 2.f)}};
+    const float value_width = std::min(captions.width(), text_width(value) + 3.f);
+    draw.text({captions.min, {captions.max.x - value_width, captions.max.y}}, name, s.text, align::start);
+    draw.text({{captions.max.x - value_width, captions.min.y}, captions.max}, value, s.muted, align::end);
+    draw.fill_rect(track, s.track, 3.f);
+    const float a = track.min.x + track.width() * low;
+    const float b = track.min.x + track.width() * high;
+    if (b > a) draw.fill_rect({{a, track.min.y}, {b, track.max.y}}, s.accent, 3.f);
+    const float radius = item.active ? 5.f : 4.f;
+    if (range) draw.circle({a, track.center().y}, radius, s.text);
+    draw.circle({b, track.center().y}, radius, s.text);
+    focus_ring(draw, item, s);
+}
+
+template <class T>
+bool slider_impl(const char* name, T& value, T min, T max, ImVec2 size, const char* format, const control_style& s) {
+    if (max < min) std::swap(min, max);
+    const double lo = static_cast<double>(min), hi = static_cast<double>(max);
+    const item_state item = interact(name, resolve_size(size, {ImGui::CalcItemWidth(), height(s) + 12.f}));
+    const rect track = slider_track(item.bounds, s);
+    double next = std::isfinite(static_cast<double>(value)) ? std::clamp(static_cast<double>(value), lo, hi) : lo;
+    bool changed = false;
+    if (std::isfinite(lo) && std::isfinite(hi) && hi > lo) {
+        bool edit = false;
+        if (mouse_drag(item)) {
+            next = lo + (hi - lo) * clamp_unit((ImGui::GetMousePos().x - track.min.x) / track.width());
+            edit = true;
+        } else if (const int key = direction(item)) {
+            const double step = std::is_integral_v<T> ? 1.0 : (hi - lo) * (ImGui::GetIO().KeyShift ? .1 : .01);
+            next += step * key;
+            edit = true;
+        }
+        if (edit) {
+            next = std::clamp(next, lo, hi);
+            if constexpr (std::is_integral_v<T>) next = std::round(next);
+            const T result = static_cast<T>(next);
+            changed = result != value;
+            if (changed) value = result;
+        }
+    }
+    char buffer[64]{};
+    if constexpr (std::is_integral_v<T>) std::snprintf(buffer, sizeof(buffer), format ? format : "%d", value);
+    else std::snprintf(buffer, sizeof(buffer), format ? format : "%.2f", static_cast<double>(value));
+    slider_draw(item, label(name), buffer, 0.f, fraction(value, lo, hi), false, s);
+    return changed;
+}
+
+void native_style(style& scope, const control_style& s) {
+    scope.var(ImGuiStyleVar_FrameRounding, s.rounding).var(ImGuiStyleVar_FramePadding, s.padding).var(ImGuiStyleVar_FrameBorderSize, s.border_width)
+         .set(ImGuiCol_FrameBg, s.fill).set(ImGuiCol_FrameBgHovered, s.hovered).set(ImGuiCol_FrameBgActive, s.active)
+         .set(ImGuiCol_Button, s.fill).set(ImGuiCol_ButtonHovered, s.hovered).set(ImGuiCol_ButtonActive, s.active)
+         .set(ImGuiCol_Text, s.text).set(ImGuiCol_Border, s.border).set(ImGuiCol_CheckMark, s.accent);
+}
+}
+
+control_style control_style::from(const theme& t) noexcept {
+    control_style out;
+    out.fill = t.surface;
+    out.hovered = t.elevated;
+    out.active = mix(t.elevated, t.accent, .22f);
+    out.border = t.border;
+    out.text = t.text;
+    out.muted = t.muted;
+    out.accent = t.accent;
+    out.track = t.elevated;
+    out.rounding = t.rounding;
+    out.padding = {t.padding.x, t.padding.y * .65f};
+    return out;
+}
+
+std::string_view label(const char* value) noexcept {
+    if (!value) return {};
+    const std::string_view text(value);
+    const auto suffix = text.find("##");
+    return text.substr(0, suffix);
+}
+
+item_state interact(const char* name, ImVec2 size, ImGuiButtonFlags flags) {
+    size = {std::max(1.f, size.x), std::max(1.f, size.y)};
+    const bool pressed = ImGui::InvisibleButton(name, size, flags);
+    return {{ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}, ImGui::GetItemID(), pressed, ImGui::IsItemHovered(),
+            ImGui::IsItemActive(), ImGui::IsItemFocused(), ImGui::IsItemVisible(), ImGui::IsItemActivated()};
+}
+
+bool button(const char* name, ImVec2 size, const control_style& s) {
+    const auto text = label(name);
+    const auto item = interact(name, resolve_size(size, {text_width(text) + s.padding.x * 2.f, height(s)}));
+    if (item.visible) {
+        painter draw;
+        frame(draw, item, s, interaction_fill(item, s));
+        draw.text(item.bounds.inset({s.padding.x, 0.f}), text, s.text, align::center);
+    }
+    return item.pressed;
+}
+
+bool selectable(const char* name, bool selected, ImVec2 size, const control_style& s) {
+    const auto item = interact(name, resolve_size(size, {ImGui::CalcItemWidth(), height(s)}));
+    if (item.visible) {
+        painter draw;
+        if (selected || item.hovered || item.active) draw.fill_rect(item.bounds, selected ? mix(s.fill, s.accent, .28f) : interaction_fill(item, s), s.rounding);
+        if (selected) {
+            const float h = item.bounds.height() * .5f;
+            draw.fill_rect(rect::from_size({item.bounds.min.x + 2.f, item.bounds.center().y - h * .5f}, {2.f, h}), s.accent, 1.f);
+        }
+        draw.text(item.bounds.inset({s.padding.x, 0.f}), label(name), selected ? s.text : s.muted, align::start);
+        focus_ring(draw, item, s);
+    }
+    return item.pressed;
+}
+
+bool image_button(const char* name, texture image, ImVec2 size, ImVec2 uv_min, ImVec2 uv_max, color ink, const control_style& s) {
+    const auto item = interact(name, resolve_size(size, {height(s), height(s)}));
+    if (item.visible) {
+        painter draw;
+        frame(draw, item, s, interaction_fill(item, s));
+        draw.image(image, item.bounds.inset(s.padding), uv_min, uv_max, ink, std::max(0.f, s.rounding - s.padding.y));
+    }
+    return item.pressed;
+}
+
+bool checkbox(const char* name, bool& value, ImVec2 size, const control_style& s) {
+    const auto text = label(name);
+    const float h = height(s);
+    const auto item = interact(name, resolve_size(size, {text_width(text) + h + s.padding.x, h}));
+    if (item.pressed) value = !value;
+    if (!item.visible) return item.pressed;
+    painter draw;
+    const float side = std::max(1.f, std::min({18.f, item.bounds.height() - 4.f, item.bounds.width()}));
+    const rect box = rect::from_size({item.bounds.min.x, item.bounds.center().y - side * .5f}, {side, side});
+    draw.fill_rect(box, value ? s.accent : interaction_fill(item, s), std::min(s.rounding, 4.f));
+    if (!value) draw.stroke_rect(box.inset(.5f), s.border, std::min(s.rounding, 4.f));
+    if (value) {
+        const std::array<ImVec2, 3> tick{{{box.min.x + side * .22f, box.min.y + side * .51f},
+                                        {box.min.x + side * .43f, box.min.y + side * .72f},
+                                        {box.min.x + side * .79f, box.min.y + side * .29f}}};
+        draw.stroke(tick, rgba(255, 255, 255), false, 1.8f);
+    }
+    draw.text({{box.max.x + s.padding.x * .7f, item.bounds.min.y}, item.bounds.max}, text, s.text, align::start);
+    focus_ring(draw, item, s);
+    return item.pressed;
+}
+
+bool toggle(const char* name, bool& value, ImVec2 size, const control_style& s) {
+    const auto text = label(name);
+    const auto item = interact(name, resolve_size(size, {text_width(text) + 38.f + s.padding.x, height(s)}));
+    if (item.pressed) value = !value;
+    if (!item.visible) return item.pressed;
+    painter draw;
+    const float h = std::max(1.f, std::min({18.f, item.bounds.height() - 4.f, item.bounds.width() * .5f}));
+    const float w = h * 1.85f;
+    const rect track = rect::from_size({item.bounds.max.x - w, item.bounds.center().y - h * .5f}, {w, h});
+    draw.fill_rect(track, value ? s.accent : interaction_fill(item, s), h * .5f);
+    if (!value) draw.stroke_rect(track.inset(.5f), s.border, h * .5f);
+    draw.circle({value ? track.max.x - h * .5f : track.min.x + h * .5f, track.center().y}, std::max(.5f, h * .5f - 3.f), s.text);
+    draw.text({item.bounds.min, {track.min.x - s.padding.x * .7f, item.bounds.max.y}}, text, s.text, align::start);
+    focus_ring(draw, item, s);
+    return item.pressed;
+}
+
+bool radio(const char* name, bool selected, ImVec2 size, const control_style& s) {
+    const auto text = label(name);
+    const auto item = interact(name, resolve_size(size, {text_width(text) + 18.f + s.padding.x, height(s)}));
+    if (!item.visible) return item.pressed;
+    painter draw;
+    const float radius = std::max(.5f, std::min({8.f, item.bounds.height() * .5f - 2.f, item.bounds.width() * .5f}));
+    const ImVec2 center{item.bounds.min.x + radius, item.bounds.center().y};
+    draw.circle(center, radius, interaction_fill(item, s));
+    draw.circle(center, radius, selected ? s.accent : s.border, false);
+    if (selected) draw.circle(center, std::max(.5f, radius * .5f), s.accent);
+    draw.text({{center.x + radius + s.padding.x * .7f, item.bounds.min.y}, item.bounds.max}, text, s.text, align::start);
+    focus_ring(draw, item, s);
+    return item.pressed;
+}
+
+bool slider(const char* name, float& value, float min, float max, ImVec2 size, const char* format, const control_style& s) {
+    return slider_impl(name, value, min, max, size, format, s);
+}
+
+bool slider(const char* name, int& value, int min, int max, ImVec2 size, const char* format, const control_style& s) {
+    return slider_impl(name, value, min, max, size, format, s);
+}
+
+bool range_slider(const char* name, float& low, float& high, float min, float max, ImVec2 size, const control_style& s) {
+    if (max < min) std::swap(min, max);
+    const auto item = interact(name, resolve_size(size, {ImGui::CalcItemWidth(), height(s) + 12.f}));
+    const auto track = slider_track(item.bounds, s);
+    bool changed = false;
+    if (std::isfinite(min) && std::isfinite(max) && max > min) {
+        float a = std::isfinite(low) ? std::clamp(low, min, max) : min;
+        float b = std::isfinite(high) ? std::clamp(high, min, max) : max;
+        if (a > b) std::swap(a, b);
+        bool edit = false;
+        if (mouse_drag(item)) {
+            const float t = clamp_unit((ImGui::GetMousePos().x - track.min.x) / track.width());
+            ImGuiStorage* storage = ImGui::GetStateStorage();
+            if (item.activated) storage->SetInt(item.id, std::abs(t - fraction(a, min, max)) < std::abs(t - fraction(b, min, max)) ? 0 : 1);
+            const int handle = storage->GetInt(item.id, 1);
+            const float v = min + (max - min) * t;
+            if (handle == 0) a = std::min(v, b); else b = std::max(v, a);
+            edit = true;
+        } else if (const int key = direction(item)) {
+            const float step = (max - min) * .01f * static_cast<float>(key);
+            if (ImGui::GetIO().KeyShift) b = std::clamp(b + step, a, max); else a = std::clamp(a + step, min, b);
+            edit = true;
+        }
+        if (edit) { changed = a != low || b != high; low = a; high = b; }
+    }
+    char buffer[80]{};
+    std::snprintf(buffer, sizeof(buffer), "%.2f - %.2f", static_cast<double>(low), static_cast<double>(high));
+    slider_draw(item, label(name), buffer, fraction(low, min, max), fraction(high, min, max), true, s);
+    return changed;
+}
+
+bool knob(const char* name, float& value, float min, float max, ImVec2 size, const char* format, const control_style& s) {
+    if (max < min) std::swap(min, max);
+    const auto item = interact(name, resolve_size(size, {std::max(72.f, text_width(label(name)) + s.padding.x * 2.f), 92.f}));
+    bool changed = false;
+    if (std::isfinite(min) && std::isfinite(max) && max > min) {
+        const float base = std::isfinite(value) ? std::clamp(value, min, max) : min;
+        float v = base;
+        if (mouse_drag(item) && !item.activated) {
+            const auto delta = ImGui::GetIO().MouseDelta;
+            v += (delta.x - delta.y) * (max - min) / (ImGui::GetIO().KeyShift ? 1000.f : 160.f);
+        } else if (const int key = direction(item)) v += (max - min) * .01f * static_cast<float>(key);
+        if (v != base) { v = std::clamp(v, min, max); changed = v != value; value = v; }
+    }
+    if (!item.visible) return changed;
+    painter draw;
+    const float font_height = ImGui::GetFontSize();
+    const float r = std::max(1.f, std::min(item.bounds.width() * .5f - 6.f, (item.bounds.height() - font_height * 2.f - 8.f) * .5f));
+    const ImVec2 center{item.bounds.center().x, item.bounds.min.y + r + 4.f};
+    const float start = pi * .75f, end = pi * 2.25f;
+    const float angle = start + (end - start) * fraction(value, min, max);
+    draw.circle(center, std::max(1.f, r - 5.f), interaction_fill(item, s));
+    draw.arc(center, r, start, end, s.track, 3.f, 36);
+    if (angle > start) draw.arc(center, r, start, angle, s.accent, 3.f, 36);
+    draw.line({center.x + std::cos(angle) * r * .32f, center.y + std::sin(angle) * r * .32f},
+              {center.x + std::cos(angle) * r * .68f, center.y + std::sin(angle) * r * .68f}, s.text, 2.f);
+    const float text_y = center.y + r + 3.f;
+    char buffer[64]{};
+    std::snprintf(buffer, sizeof(buffer), format ? format : "%.2f", static_cast<double>(value));
+    draw.text(rect::from_size({item.bounds.min.x, text_y}, {item.bounds.width(), font_height}), buffer, s.text, align::center);
+    draw.text({{item.bounds.min.x, text_y + font_height}, item.bounds.max}, label(name), s.muted, align::center);
+    focus_ring(draw, item, s);
+    return changed;
+}
+
+bool segmented(const char* name, std::span<const char* const> options, int& selected, ImVec2 size, const control_style& s) {
+    if (options.empty()) return false;
+    id scope(name);
+    group block;
+    size = resolve_size(size, {ImGui::CalcItemWidth(), height(s)});
+    const float gap = std::min(3.f, size.x / static_cast<float>(options.size()) * .2f);
+    const float width = std::max(1.f, (size.x - gap * static_cast<float>(options.size() - 1)) / static_cast<float>(options.size()));
+    bool changed = false;
+    for (std::size_t i = 0; i < options.size(); ++i) {
+        if (i) ImGui::SameLine(0.f, gap);
+        id option(static_cast<int>(i));
+        const auto item = interact("##segment", {width, size.y});
+        if (item.pressed && selected != static_cast<int>(i)) { selected = static_cast<int>(i); changed = true; }
+        if (item.visible) {
+            painter draw;
+            frame(draw, item, s, selected == static_cast<int>(i) ? mix(s.fill, s.accent, .35f) : interaction_fill(item, s));
+            draw.text(item.bounds.inset({2.f, 0.f}), label(options[i]), selected == static_cast<int>(i) ? s.text : s.muted, align::center);
+        }
+    }
+    return changed;
+}
+
+void progress(float fraction_value, ImVec2 size, std::string_view overlay, const control_style& s) {
+    size = resolve_size(size, {ImGui::CalcItemWidth(), height(s) * .65f});
+    const rect bounds = rect::from_size(ImGui::GetCursorScreenPos(), size);
+    ImGui::Dummy(size);
+    if (!ImGui::IsItemVisible()) return;
+    painter draw;
+    draw.fill_rect(bounds, s.track, s.rounding);
+    const float t = clamp_unit(fraction_value);
+    if (t > 0.f) draw.fill_rect(rect::from_size(bounds.min, {bounds.width() * t, bounds.height()}), s.accent, s.rounding);
+    draw.text(bounds, overlay, s.text, align::center);
+}
+
+bool input(const char* name, std::span<char> buffer, const char* hint, float width, ImGuiInputTextFlags flags, const control_style& s) {
+    if (buffer.empty()) return false;
+    buffer.back() = '\0';
+    style scope;
+    native_style(scope, s);
+    if (width != 0.f) ImGui::SetNextItemWidth(width);
+    return hint ? ImGui::InputTextWithHint(name, hint, buffer.data(), buffer.size(), flags) : ImGui::InputText(name, buffer.data(), buffer.size(), flags);
+}
+
+bool combo(const char* name, std::span<const char* const> options, int& selected, float width, const control_style& s) {
+    style scope;
+    native_style(scope, s);
+    if (width != 0.f) ImGui::SetNextItemWidth(width);
+    const char* preview = selected >= 0 && static_cast<std::size_t>(selected) < options.size() ? options[static_cast<std::size_t>(selected)] : "";
+    bool changed = false;
+    if (ImGui::BeginCombo(name, preview ? preview : "")) {
+        for (std::size_t i = 0; i < options.size(); ++i) {
+            id entry(static_cast<int>(i));
+            const bool active = selected == static_cast<int>(i);
+            if (ImGui::Selectable(options[i] ? options[i] : "", active) && !active) { selected = static_cast<int>(i); changed = true; }
+            if (active) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+bool keybind(const char* name, key_binding& binding, ImVec2 size, const control_style& s) {
+    const auto item = interact(name, resolve_size(size, {ImGui::CalcItemWidth(), height(s)}));
+    bool changed = false;
+    if (item.pressed) binding.capturing = !binding.capturing;
+    else if (binding.capturing) {
+        if (!ImGui::IsWindowFocused() || (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !item.hovered) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+            binding.capturing = false;
+        else if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false) || ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+            changed = binding.chord != 0;
+            binding.chord = 0;
+            binding.capturing = false;
+        } else {
+            for (int key = ImGuiKey_Tab; key < ImGuiKey_GamepadStart; ++key) {
+                if (key >= ImGuiKey_LeftCtrl && key <= ImGuiKey_RightSuper) continue;
+                if (!ImGui::IsKeyPressed(static_cast<ImGuiKey>(key), false)) continue;
+                const ImGuiKeyChord chord = ImGui::GetIO().KeyMods | key;
+                changed = chord != binding.chord;
+                binding.chord = chord;
+                binding.capturing = false;
+                break;
+            }
+        }
+    }
+    if (item.visible) {
+        char buffer[96]{};
+        const int key = binding.chord & ~ImGuiMod_Mask_;
+        if (binding.capturing) std::snprintf(buffer, sizeof(buffer), "Press a key...");
+        else if (key < ImGuiKey_Tab || key >= ImGuiKey_GamepadStart) std::snprintf(buffer, sizeof(buffer), "None");
+        else {
+            std::snprintf(buffer, sizeof(buffer), "%s%s%s%s%s",
+                binding.chord & ImGuiMod_Ctrl ? "Ctrl+" : "", binding.chord & ImGuiMod_Shift ? "Shift+" : "",
+                binding.chord & ImGuiMod_Alt ? "Alt+" : "", binding.chord & ImGuiMod_Super ? "Super+" : "",
+                ImGui::GetKeyName(static_cast<ImGuiKey>(key)));
+        }
+        painter draw;
+        frame(draw, item, s, binding.capturing ? mix(s.fill, s.accent, .18f) : interaction_fill(item, s));
+        const rect inner = item.bounds.inset({s.padding.x, 0.f});
+        const float right = std::min(inner.width(), text_width(buffer) + 4.f);
+        draw.text({inner.min, {inner.max.x - right, inner.max.y}}, label(name), s.text, align::start);
+        draw.text({{inner.max.x - right, inner.min.y}, inner.max}, buffer, binding.capturing ? s.accent : s.muted, align::end);
+    }
+    return changed;
+}
+
+bool multiline(const char* name, std::span<char> buffer, ImVec2 size, ImGuiInputTextFlags flags, const control_style& s) {
+    if (buffer.empty()) return false;
+    buffer.back() = '\0';
+    style scope;
+    native_style(scope, s);
+    return ImGui::InputTextMultiline(name, buffer.data(), buffer.size(), size, flags);
+}
+
+bool multi_combo(const char* name, std::span<const char* const> options, std::span<bool> selected, float width, const control_style& s) {
+    const std::size_t count = std::min(options.size(), selected.size());
+    const auto chosen = std::count(selected.begin(), selected.begin() + count, true);
+    char preview[48]{};
+    std::snprintf(preview, sizeof(preview), "%zu selected", static_cast<std::size_t>(chosen));
+    style scope;
+    native_style(scope, s);
+    if (width != 0.f) ImGui::SetNextItemWidth(width);
+    bool changed = false;
+    if (ImGui::BeginCombo(name, preview)) {
+        for (std::size_t i = 0; i < count; ++i) {
+            id entry(static_cast<int>(i));
+            if (ImGui::Selectable(options[i] ? options[i] : "", selected[i], ImGuiSelectableFlags_NoAutoClosePopups)) {
+                selected[i] = !selected[i];
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+bool color_picker(const char* name, ImVec4& value, ImGuiColorEditFlags flags, float width) {
+    float rgba[4]{value.x, value.y, value.z, value.w};
+    if (width != 0.f) ImGui::SetNextItemWidth(width);
+    if (!ImGui::ColorPicker4(name, rgba, flags)) return false;
+    value = {rgba[0], rgba[1], rgba[2], rgba[3]};
+    return true;
+}
+
+bool color_edit(const char* name, ImVec4& value, ImGuiColorEditFlags flags, float width) {
+    float rgba[4]{value.x, value.y, value.z, value.w};
+    if (width != 0.f) ImGui::SetNextItemWidth(width);
+    if (!ImGui::ColorEdit4(name, rgba, flags)) return false;
+    value = {rgba[0], rgba[1], rgba[2], rgba[3]};
+    return true;
+}
+
+bool drag(const char* name, float& value, float speed, float min, float max, float width, const char* format, const control_style& s) {
+    style scope;
+    native_style(scope, s);
+    if (width != 0.f) ImGui::SetNextItemWidth(width);
+    return ImGui::DragFloat(name, &value, speed, min, max, format);
+}
+
+}
