@@ -45,6 +45,66 @@ void tweens() {
     check(fade.advance(-1.f) == 0.f && fade.advance(std::numeric_limits<float>::quiet_NaN()) == 0.f, "invalid time steps leave the tween alone");
     fade.reset(.6f);
     check(fade.value() == .6f && !fade.running(), "reset stops a loop");
+    fade.to(1.f, 1.f, easing::linear);
+    fade.pause();
+    check(!fade.running() && fade.advance(.5f) == .6f, "paused tween preserves its position");
+    fade.resume();
+    check(fade.running() && near(fade.advance(.5f), .8f), "resumed tween keeps playing");
+    check(ease(easing::back_out, .7f) > 1.f && ease(easing::elastic_out, .15f) > 1.f, "back and elastic curves overshoot");
+    check(ease(easing::bounce_out, .5f) < ease(easing::bounce_out, 1.f / 2.75f), "bounce curve falls after contact");
+    check(ease(easing::hold, .99f) == 0.f && ease(easing::hold, 1.f) == 1.f, "hold curve changes only at the end");
+    constexpr easing curves[]{easing::sine_in_out, easing::quad_in_out, easing::cubic_in_out, easing::quart_in_out,
+                              easing::quint_in_out, easing::circ_in_out, easing::expo_in_out, easing::elastic_in_out,
+                              easing::back_in_out, easing::bounce_in_out};
+    for (const auto curve : curves) {
+        check(ease(curve, 0.f) == 0.f && near(ease(curve, .5f), .5f) && ease(curve, 1.f) == 1.f, "mirrored curve has exact endpoints and midpoint");
+    }
+}
+
+void sequences() {
+    timeline sequence;
+    check(!sequence.running() && sequence.advance(1.f) == 0.f, "empty timeline is idle");
+    std::array frames{keyframe{0.f, 0.f}, keyframe{.5f, 1.f, easing::cubic_in}, keyframe{1.f, .5f, easing::hold}};
+    check(sequence.play(frames, playback::once, .25f), "timeline accepts a delayed sequence");
+    check(sequence.advance(.125f) == 0.f && sequence.position() == 0.f, "timeline delay holds the initial value");
+    check(sequence.advance(.375f) == .125f && sequence.position() == .25f, "timeline consumes the remainder after its delay");
+    frames[1].value = 2.f;
+    check(sequence.sample(.5f) == 1.f && sequence.sample(.875f) == 1.f, "timeline owns its keys and supports holds");
+    const std::array bad{keyframe{.5f, 0.f}, keyframe{.5f, 1.f}};
+    check(!sequence.play(bad) && sequence.duration() == 1.f && sequence.position() == .25f, "invalid replacement leaves the previous sequence intact");
+    sequence.pause();
+    check(!sequence.running() && sequence.advance(2.f) == .125f, "paused timeline freezes its value");
+    check(sequence.seek(.75f) == 1.f && !sequence.running(), "scrubbing a paused timeline keeps it paused");
+    sequence.resume();
+    check(sequence.advance(2.f) == .5f && sequence.position() == 1.f && !sequence.running(), "one-shot timeline lands on its final key");
+    check(sequence.play(frames, playback::repeat) && sequence.advance(4.25f) == .25f, "repeat consumes multiple cycles");
+    check(sequence.play(frames, playback::ping_pong) && sequence.advance(1.25f) == 2.f && sequence.position() == .75f, "ping-pong samples the reverse path");
+}
+
+void springs() {
+    spring bounce;
+    bounce.to(1.f);
+    check(bounce.advance(.18f, {3.f, .35f}) > 1.f, "underdamped spring overshoots");
+    const float speed = bounce.velocity(), value = bounce.value();
+    bounce.to(0.f);
+    check(bounce.velocity() == speed && bounce.value() == value && !bounce.settled(), "spring retargeting keeps its momentum");
+    check(bounce.advance(2.f, {3.f, .35f}) == 0.f && bounce.settled(), "damped spring settles at the target");
+
+    spring critical, slow;
+    critical.to(1.f);
+    slow.to(1.f);
+    const float c = critical.advance(.18f, {3.f, 1.f});
+    const float s = slow.advance(.18f, {3.f, 1.8f});
+    check(c > s && c < 1.f && s > 0.f, "critical and overdamped springs converge without overshoot");
+    check(critical.advance(-1.f) == c && critical.advance(.25f, {0.f, .65f}) == c, "invalid spring steps leave the value unchanged");
+
+    const spring_settings exact{4.f, .55f, 0.f, 0.f};
+    spring whole, divided;
+    whole.to(1.f);
+    divided.to(1.f);
+    whole.advance(.2f, exact);
+    for (int i = 0; i < 4; ++i) divided.advance(.05f, exact);
+    check(near(whole.value(), divided.value(), .0001f) && near(whole.velocity(), divided.velocity(), .0001f), "spring is stable across frame step sizes");
 }
 
 void geometry() {
@@ -316,6 +376,8 @@ void widgets() {
 
 int main() {
     tweens();
+    sequences();
+    springs();
     geometry();
     widgets();
     std::printf("%d passed, %d failed\n", passes, failures);

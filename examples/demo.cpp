@@ -2,10 +2,10 @@
 #include <imforge/imforge.hpp>
 #include <array>
 
-void draw_demo() {
+void draw_demo(bool start_on_motion) {
     using namespace imforge;
 
-    static int page = 0, quality = 1;
+    static int page = start_on_motion ? 3 : 0, quality = 1;
     static bool enabled = true, shadows = false, grid = true;
     static float exposure = 1.2f, detail = .65f, low = .2f, high = .8f;
     static int samples = 16;
@@ -42,7 +42,7 @@ void draw_demo() {
         p.circle(heading.screen(ImVec2{width - 28.f, 42.f}), 4.f + 2.f * a, mix(t.muted, t.accent, a));
     }
 
-    const char* pages[]{"Render", "Layout", "Appearance"};
+    const char* pages[]{"Render", "Layout", "Appearance", "Motion"};
     segmented("pages", pages, page, {width, 34.f}, controls);
     const float gap = 12.f;
     const float card_width = (width - gap) * .5f;
@@ -103,9 +103,56 @@ void draw_demo() {
             if (grid) p.stroke_rect(cells[i], t.border, 8.f);
             p.text(cells[i], i == 1 ? "2x" : "1x", t.text, align::center);
         }
-    } else {
+    } else if (page == 2) {
         input("Project", name, "Name", 240.f, 0, controls);
         color_edit("Accent", accent, ImGuiColorEditFlags_NoInputs);
         if (button("Reset style", {140, 32}, controls)) accent = {.34f, .6f, 1.f, 1.f};
+    } else {
+        struct preset { const char* name; easing curve; };
+        constexpr std::array presets{preset{"Linear", easing::linear}, preset{"Sine", easing::sine_in_out},
+            preset{"Quadratic", easing::quad_in_out}, preset{"Cubic", easing::cubic_in_out},
+            preset{"Quartic", easing::quart_in_out}, preset{"Quintic", easing::quint_in_out},
+            preset{"Circular", easing::circ_in_out}, preset{"Exponential", easing::expo_out},
+            preset{"Back", easing::back_out}, preset{"Elastic", easing::elastic_out},
+            preset{"Bounce", easing::bounce_out}, preset{"Hold", easing::hold}};
+        std::array<const char*, presets.size()> labels{};
+        for (std::size_t i = 0; i < labels.size(); ++i) labels[i] = presets[i].name;
+
+        static int curve = 9;
+        static bool loop = false, forward = true;
+        static float damping = .55f;
+        static tween transition;
+        static timeline sequence;
+        static spring response;
+        const bool curve_changed = combo("Easing", labels, curve, 220.f, controls);
+        const bool loop_changed = toggle("Loop keyframes", loop, {220.f, 28.f}, controls);
+        slider("Spring damping", damping, 0.f, 2.f, {220.f, 42.f}, "%.2f", controls);
+        if (button("Replay motion", {140.f, 32.f}, controls) || curve_changed || loop_changed || sequence.duration() == 0.f) {
+            transition.play(0.f, 1.f, 1.f, presets[static_cast<std::size_t>(curve)].curve);
+            const std::array keys{keyframe{0.f, 0.f}, keyframe{.45f, 1.f, easing::cubic_out},
+                                  keyframe{.6f, 1.f, easing::hold}, keyframe{1.f, .45f, easing::sine_in_out}};
+            sequence.play(keys, loop ? playback::ping_pong : playback::once, .1f);
+            response.reset(0.f);
+            forward = true;
+            response.to(1.f);
+        }
+        ImGui::SameLine(0.f, 8.f);
+        if (button("Retarget spring", {140.f, 32.f}, controls)) {
+            forward = !forward;
+            response.to(forward ? 1.f : 0.f);
+        }
+
+        region tracks("motion tracks", {width, 172.f});
+        painter draw;
+        draw.fill_rect(tracks.bounds(), t.surface, 8.f);
+        const auto track = [&](float y, const char* label, float value) {
+            const float start = width * .22f, end = width * .77f;
+            draw.text(tracks.screen(ImVec2{12.f, y - 21.f}), label, t.text);
+            draw.line(tracks.screen(ImVec2{start, y}), tracks.screen(ImVec2{end, y}), t.border, 2.f);
+            draw.circle(tracks.screen(ImVec2{start + (end - start) * value, y}), 5.f, t.accent);
+        };
+        track(40.f, "Tween", transition.update());
+        track(92.f, "Keyframes", sequence.update());
+        track(144.f, "Spring", response.update({4.f, damping}));
     }
 }

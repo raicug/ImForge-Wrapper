@@ -97,7 +97,7 @@ slider("Exposure", state.exposure, 0.f, 2.f, {268.f, 44.f});
 | Header | Content |
 | --- | --- |
 | `core.hpp` | Colors, rectangles, easing, themes, scoped window/child/popup/group, ID, font, disabled, style and clip state |
-| `animation.hpp` | Timed tweens, easing curves, looping playback and position interpolation |
+| `animation.hpp` | Timed tweens, easing curves, looping keyframe timelines, spring motion and position interpolation |
 | `layout.hpp` | Local regions, alignment, grids, weighted flex with min/max, grow/shrink, spacing and justification |
 | `draw.hpp` | Filled/stroked rectangles with independent corners, gradients, layered shadows, circles, ellipses, lines, arcs, clipped text, textures, vector paths, triangulated shapes, colored/textured meshes and draw-list clipping |
 | `widgets.hpp` | Custom buttons, selectable rows, checks, radio buttons, switches, sliders, ranges, knobs, segmented controls, progress and key capture; native combo, multiselect, text/drag inputs and color editors |
@@ -142,6 +142,22 @@ const auto ink = imforge::opacity(imforge::rgba(86, 153, 255), amount);
 ```
 
 Use `play` to start a tween from a specific value. `playback::repeat` loops the forward motion, and `playback::ping_pong` goes back and forth. `advance(seconds)` lets the caller supply its own time step, and `reset` jumps to a value and stops playback. The existing `animation::update(target, rate)` still provides exponential smoothing.
+
+The presets include sine, quadratic, cubic, quartic, quintic, circular, exponential, back, elastic, and bounce, each with in, out, and in-out timing. Use `hold` for an immediate change at the end of a segment. Back and elastic can produce values outside the start-to-end range. A tween can pause and resume from the current value.
+
+For a sequence, give `timeline::play` a set of `{time, value, easing}` keyframes. The timeline copies the keys. Each key's easing applies to the motion leading into it. Times are in seconds, and playback can start after a delay. `seek` scrubs the forward timeline without changing its paused state.
+
+```cpp
+static imforge::timeline pulse;
+const imforge::keyframe keys[]{
+    {0.f, .25f}, {.45f, 1.f, imforge::easing::cubic_out},
+    {.65f, 1.f, imforge::easing::hold}, {1.f, .25f, imforge::easing::sine_in_out}
+};
+if (replay) pulse.play(keys, imforge::playback::repeat, .1f);
+const float glow = pulse.update();
+```
+
+Use `spring` for motion that reacts to a changing target while preserving momentum. `spring::update` takes a natural frequency in Hz and a damping ratio. Values below `1` can overshoot, `1` is critically damped, and values above `1` settle more slowly. The Win32 example's **Motion** tab compares a tween, a timeline, and a spring.
 
 ## Tests
 

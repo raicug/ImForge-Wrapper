@@ -67,7 +67,9 @@ struct graphics {
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int show) {
-    const bool smoke = command && std::wstring_view(command).find(L"--smoke") != std::wstring_view::npos;
+    const std::wstring_view arguments = command ? command : L"";
+    const bool smoke = arguments.find(L"--smoke") != std::wstring_view::npos;
+    const bool motion = arguments.find(L"--motion") != std::wstring_view::npos;
     ImGui_ImplWin32_EnableDpiAwareness();
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = window_proc;
@@ -114,7 +116,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int show) {
                 ImGui_ImplDX11_NewFrame();
                 ImGui_ImplWin32_NewFrame();
                 ImGui::NewFrame();
-                draw_demo();
+                draw_demo(motion);
                 ImGui::Render();
                 constexpr float clear[]{.055f, .06f, .075f, 1.f};
                 gfx.context->OMSetRenderTargets(1, gfx.target.GetAddressOf(), nullptr);
