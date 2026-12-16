@@ -19,6 +19,34 @@ void check(bool result, const char* description) {
 
 bool near(float a, float b, float tolerance = .02f) { return std::abs(a - b) <= tolerance; }
 
+void tweens() {
+    check(ease(easing::ease_in, .5f) == .25f && ease(easing::ease_out, .5f) == .75f, "quadratic easing curves");
+    check(ease(easing::ease_in_out, -.5f) == 0.f && ease(easing::ease_in_out, 1.5f) == 1.f, "easing clamps progress");
+    const auto point = interpolate({0.f, 4.f}, {6.f, 2.f}, .5f);
+    check(point.x == 3.f && point.y == 3.f, "animation interpolates positions");
+
+    tween fade{.25f};
+    fade.to(1.f, 1.f, easing::linear);
+    check(fade.running() && fade.advance(.5f) == .625f, "tween reaches midpoint");
+    fade.to(1.f, 1.f, easing::linear);
+    check(fade.advance(.5f) == 1.f && !fade.running(), "same target preserves elapsed time and finishes exactly");
+    fade.to(0.f, 1.f, easing::linear);
+    fade.advance(.25f);
+    fade.to(1.f, .5f, easing::linear);
+    check(fade.value() == .75f && fade.advance(.25f) == .875f, "retargeting starts at the current value");
+    fade.to(1.f, 0.f);
+    check(fade.value() == 1.f && !fade.running(), "zero duration snaps even with a matching target");
+
+    fade.play(0.f, 1.f, .5f, easing::linear, playback::repeat);
+    check(fade.advance(2.125f) == .25f && fade.running(), "repeat preserves the remainder across cycles");
+    fade.play(0.f, 1.f, .5f, easing::linear, playback::ping_pong);
+    check(fade.advance(.5f) == 1.f && fade.advance(.125f) == .75f, "ping-pong reverses at the endpoint");
+    check(fade.advance(.375f) == 0.f && fade.running(), "ping-pong starts its next cycle at the origin");
+    check(fade.advance(-1.f) == 0.f && fade.advance(std::numeric_limits<float>::quiet_NaN()) == 0.f, "invalid time steps leave the tween alone");
+    fade.reset(.6f);
+    check(fade.value() == .6f && !fade.running(), "reset stops a loop");
+}
+
 void geometry() {
     const rect a = rect::from_size({10.f, 20.f}, {200.f, 100.f});
     check(a.contains({10.f, 20.f}) && !a.contains(a.max), "half-open rectangle");
@@ -34,6 +62,10 @@ void geometry() {
     const auto cell = grid_cell(a, 2, 2, 1, 1, {10.f, 10.f});
     check(near(cell.width(), 95.f) && near(cell.min.x, 115.f) && near(cell.min.y, 75.f), "grid cell");
     check(grid_cell(a, 0, 1, 0, 0).empty(), "invalid grid");
+    const auto centered = constrain_axis(20.f, 40.f, 100.f, 160.f, pin::center);
+    check(near(centered.start, 50.f) && near(centered.size, 40.f), "center pin keeps size");
+    const auto stretched = constrain_axis(20.f, 40.f, 100.f, 50.f, pin::stretch, 10.f);
+    check(near(stretched.start, 20.f) && near(stretched.size, 10.f), "stretch pin clamps to minimum");
     std::array<rect, 3> result{};
     const std::array<flex_item, 3> items{{{40.f, 1.f, 1.f, 20.f, 50.f, 20.f}, {40.f, 2.f, 1.f, 20.f}, {20.f, 0.f, 1.f, 20.f}}};
     flex(a, items, result, axis::horizontal, 10.f, align::center);
@@ -71,6 +103,8 @@ struct state {
     bool mesh_ok{};
     bool colored_mesh_ok{};
     bool draw_ok{};
+    bool coverage_ok{};
+    bool gradient_stops_ok{};
 };
 
 rect last_rect() { return {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()}; }
@@ -144,6 +178,16 @@ void draw(state& s) {
     poly.fill(p, rgba(170, 190, 250), true);
     poly.stroke(p, rgba(255, 255, 255), 1.2f);
     p.text(tile, "Gradient", rgba(255, 255, 255), align::center);
+    const std::array<gradient_stop, 3> stops{{{0.f, rgba(255, 0, 0)}, {.5f, rgba(0, 255, 0)}, {1.f, rgba(0, 0, 255)}}};
+    const int stop_start = p.native().VtxBuffer.Size;
+    p.gradient(tile, stops, 45.f, 6.f);
+    s.gradient_stops_ok = false;
+    for (int i = stop_start; i < p.native().VtxBuffer.Size; ++i) s.gradient_stops_ok |= p.native().VtxBuffer[i].col == rgba(0, 255, 0);
+    const std::array<coverage_run, 2> coverage{{{0, 0, 2, 128}, {2, 1, 1, 255}}};
+    const int coverage_start = p.native().VtxBuffer.Size;
+    p.coverage(tile, {3.f, 2.f}, coverage, rgba(100, 30, 25));
+    p.masked_image(static_cast<ImTextureID>(42), tile.inset(10.f), {}, {1.f, 1.f}, tile, {3.f, 2.f}, coverage);
+    s.coverage_ok = p.native().VtxBuffer.Size > coverage_start && p.native().VtxBuffer[coverage_start].col == rgba(100, 30, 25, 128);
     const std::array<ImVec2, 3> tri{panel.screen(ImVec2{480.f, 12.f}), panel.screen(ImVec2{530.f, 60.f}), panel.screen(ImVec2{470.f, 60.f})};
     const std::array<std::uint32_t, 3> indices{0, 1, 2};
     const std::array<std::uint32_t, 3> invalid{0, 1, 5};
@@ -206,9 +250,16 @@ public:
 void widgets() {
     harness h;
     h.frames(3);
+    tween timed;
+    timed.to(1.f, ImGui::GetIO().DeltaTime * 2.f, easing::linear);
+    const float halfway = timed.update();
+    h.frames(1);
+    check(near(halfway, .5f) && timed.update() == 1.f && !timed.running(), "tween can use ImGui delta time");
     check(h.data.draw_ok, "rounded gradient and concave path produce vertices");
     check(h.data.mesh_ok, "triangulated vector shape and invalid indices");
     check(h.data.colored_mesh_ok, "colored and textured mesh");
+    check(h.data.coverage_ok, "coverage paints anti-aliased vector and image runs");
+    check(h.data.gradient_stops_ok, "angled gradient renders its middle stop");
     check(ImGui::GetDrawData()->TotalVtxCount > 0 && ImGui::GetDrawData()->TotalIdxCount > 0, "draw data");
     h.click(h.data.bounds[0].center());
     check(h.data.clicks == 1, "button click");
@@ -264,6 +315,7 @@ void widgets() {
 }
 
 int main() {
+    tweens();
     geometry();
     widgets();
     std::printf("%d passed, %d failed\n", passes, failures);

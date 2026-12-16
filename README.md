@@ -97,6 +97,7 @@ slider("Exposure", state.exposure, 0.f, 2.f, {268.f, 44.f});
 | Header | Content |
 | --- | --- |
 | `core.hpp` | Colors, rectangles, easing, themes, scoped window/child/popup/group, ID, font, disabled, style and clip state |
+| `animation.hpp` | Timed tweens, easing curves, looping playback and position interpolation |
 | `layout.hpp` | Local regions, alignment, grids, weighted flex with min/max, grow/shrink, spacing and justification |
 | `draw.hpp` | Filled/stroked rectangles with independent corners, gradients, layered shadows, circles, ellipses, lines, arcs, clipped text, textures, vector paths, triangulated shapes, colored/textured meshes and draw-list clipping |
 | `widgets.hpp` | Custom buttons, selectable rows, checks, radio buttons, switches, sliders, ranges, knobs, segmented controls, progress and key capture; native combo, multiselect, text/drag inputs and color editors |
@@ -110,7 +111,7 @@ Rectangles are expressed as min/max coordinates. `painter` uses screen coordinat
 
 `path` is a single contour in screen coordinates; its curves are sampled into vertices. Use the concave fill mode for simple concave polygons, or pass a pre-triangulated mesh to `painter::triangles` for vector icons with holes and compound geometry. Triangles are drawn without internal antialiasing to avoid seams. Add an outline if needed. `painter::mesh` also supports per-vertex color and optional texture UVs for pre-tessellated gradients, compound paths and non-rectangular image geometry. Meshes are emitted as triangle lists and validated before drawing. Shadows are layered geometric approximations, not GPU blur.
 
-Textures remain owned by the application's graphics backend. Pass the corresponding Dear ImGui texture reference to `image` or `image_button`. Imforge does not load files, create textures or embed fonts automatically.
+Textures belong to the application's graphics backend. Pass the Dear ImGui texture reference to `image` or `image_button`. `masked_image` draws a texture through a coverage mask and `coverage` draws the same mask as a tinted shape. Pass an inset rectangle to `flex` to apply padding. `constrain_axis` applies a resize pin to authored coordinates.
 
 ### Widgets and state
 
@@ -126,7 +127,21 @@ Numeric format strings follow the matching printf type, such as `%.2f` for float
 
 An exporter can emit regular C++ calls to the wrapper rather than including a design interpreter. Use regions or the layout functions for parent-relative positions; emit drawing for decorations, vector paths and images; emit interactive controls with caller-owned state. The wrapper can be mixed with direct ImGui calls.
 
-The browser editor's current generator is not modified by this repository. A future wrapper export mode can map richer design properties to these primitives while keeping plain Dear ImGui export available.
+The Imforge editor's wrapper export includes a copy of these sources in the ZIP. Generated picture texture slots can be filled by the bundled DirectX 11 loader or a loader supplied by the host application.
+
+### Animation
+
+Keep a `tween` in the state for the element you're animating. Call `to` with the desired value and duration in seconds, then call `update` once each frame. `to` keeps running toward an unchanged target and starts from the current value when the target changes.
+
+```cpp
+static imforge::tween visibility{0.f};
+visibility.to(show_panel ? 1.f : 0.f, .22f, imforge::easing::ease_out);
+const float amount = visibility.update();
+const ImVec2 offset = imforge::interpolate({0.f, 8.f}, {0.f, 0.f}, amount);
+const auto ink = imforge::opacity(imforge::rgba(86, 153, 255), amount);
+```
+
+Use `play` to start a tween from a specific value. `playback::repeat` loops the forward motion, and `playback::ping_pong` goes back and forth. `advance(seconds)` lets the caller supply its own time step, and `reset` jumps to a value and stops playback. The existing `animation::update(target, rate)` still provides exponential smoothing.
 
 ## Tests
 

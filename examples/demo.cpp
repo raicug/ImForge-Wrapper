@@ -11,7 +11,7 @@ void draw_demo() {
     static int samples = 16;
     static ImVec4 accent{.34f, .6f, 1.f, 1.f};
     static std::array<char, 64> name{"Studio"};
-    static animation indicator{1.f};
+    static tween indicator{1.f};
 
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos({}, ImGuiCond_Always);
@@ -37,8 +37,9 @@ void draw_demo() {
             p.text(heading.screen(ImVec2{36, 17}), "Imforge", t.text);
         }
         p.text(heading.screen(ImVec2{36, 47}), "C++20 / Dear ImGui", t.muted);
-        const float a = indicator.update(enabled ? 1.f : 0.f);
-        p.circle(heading.screen(ImVec2{width - 28.f, 42.f}), 5.f, mix(t.muted, t.accent, a));
+        indicator.to(enabled ? 1.f : 0.f, .22f, easing::ease_out);
+        const float a = indicator.update();
+        p.circle(heading.screen(ImVec2{width - 28.f, 42.f}), 4.f + 2.f * a, mix(t.muted, t.accent, a));
     }
 
     const char* pages[]{"Render", "Layout", "Appearance"};

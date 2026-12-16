@@ -146,6 +146,51 @@ void painter::gradient(rect area, color first, color last, axis direction, corne
     }
 }
 
+void painter::gradient(rect area, std::span<const gradient_stop> stops, float angle_degrees, corners radius) const {
+    const auto shape = rounded(area, radius);
+    if (shape.count < 3 || stops.empty() || !std::isfinite(angle_degrees)) return;
+    if (stops.size() == 1) { fill_rect(area, stops.front().tint, radius); return; }
+
+    std::vector<gradient_stop> ordered(stops.begin(), stops.end());
+    for (auto& stop : ordered) stop.position = std::isfinite(stop.position) ? std::clamp(stop.position, 0.f, 1.f) : 0.f;
+    std::stable_sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) { return a.position < b.position; });
+    ordered.insert(ordered.begin(), {0.f, ordered.front().tint});
+    ordered.push_back({1.f, ordered.back().tint});
+    const float angle = std::remainder(angle_degrees, 360.f) * pi / 180.f;
+    const ImVec2 direction{std::sin(angle), -std::cos(angle)};
+    const float length = std::abs(area.width() * direction.x) + std::abs(area.height() * direction.y);
+    const auto center = area.center();
+    const auto project = [&](ImVec2 p) { return ((p.x - center.x) * direction.x + (p.y - center.y) * direction.y) / length + .5f; };
+
+    const auto cut = [&](std::span<const ImVec2> input, float edge, float side) {
+        std::vector<ImVec2> output;
+        output.reserve(input.size() + 2);
+        for (std::size_t i = 0; i < input.size(); ++i) {
+            const auto a = input[i], b = input[(i + 1) % input.size()];
+            const float da = (project(a) - edge) * side, db = (project(b) - edge) * side;
+            if (da >= 0.f) output.push_back(a);
+            if (da * db < 0.f) {
+                const float t = da / (da - db);
+                output.push_back({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t});
+            }
+        }
+        return output;
+    };
+    const std::span points(shape.points.data(), static_cast<std::size_t>(shape.count));
+    for (std::size_t i = 0; i + 1 < ordered.size(); ++i) {
+        const auto first = ordered[i], last = ordered[i + 1];
+        if (last.position <= first.position) continue;
+        const auto low = cut(points, first.position, 1.f);
+        const auto band = cut(low, last.position, -1.f);
+        if (band.size() < 3) continue;
+        std::vector<mesh_vertex> vertices;
+        std::vector<std::uint32_t> indices;
+        for (const auto point : band) vertices.push_back({point, {}, mix(first.tint, last.tint, (project(point) - first.position) / (last.position - first.position))});
+        for (std::uint32_t j = 1; j + 1u < static_cast<std::uint32_t>(band.size()); ++j) indices.insert(indices.end(), {0u, j, j + 1u});
+        mesh(vertices, indices);
+    }
+}
+
 void painter::drop_shadow(rect area, shadow value, corners radius) const {
     if (!visible(value.tint) || area.empty()) return;
     const float softness = std::clamp(safe_radius(value.softness), 0.f, 64.f);
@@ -260,6 +305,43 @@ void painter::image(texture value, rect area, ImVec2 uv_min, ImVec2 uv_max, colo
     if (area.empty() || !visible(ink)) return;
     if (radius > 0.f) list_->AddImageRounded(value, area.min, area.max, uv_min, uv_max, tint(ink), radius);
     else list_->AddImage(value, area.min, area.max, uv_min, uv_max, tint(ink));
+}
+
+namespace {
+template<typename Draw>
+void draw_coverage(rect area, ImVec2 resolution, std::span<const coverage_run> runs, Draw draw) {
+    if (area.empty() || resolution.x <= 0.f || resolution.y <= 0.f) return;
+    const float sx = area.width() / resolution.x;
+    const float sy = area.height() / resolution.y;
+    for (const auto& run : runs) {
+        if (!run.alpha || !run.length || run.x >= resolution.x || run.y >= resolution.y) continue;
+        const rect row{{area.min.x + run.x * sx, area.min.y + run.y * sy},
+                       {area.min.x + std::min(static_cast<float>(run.x + run.length), resolution.x) * sx,
+                        area.min.y + (run.y + 1.f) * sy}};
+        draw(row, run.alpha);
+    }
+}
+}
+
+void painter::coverage(rect area, ImVec2 resolution, std::span<const coverage_run> runs, color ink) const {
+    const auto alpha = (ink >> IM_COL32_A_SHIFT) & 0xffu;
+    draw_coverage(area, resolution, runs, [&](rect row, unsigned opacity) {
+        fill_rect(row, (ink & ~IM_COL32_A_MASK) | ((alpha * opacity / 255u) << IM_COL32_A_SHIFT));
+    });
+}
+
+void painter::masked_image(texture value, rect image_area, ImVec2 uv_min, ImVec2 uv_max, rect mask_area,
+                           ImVec2 resolution, std::span<const coverage_run> runs) const {
+    if (image_area.empty()) return;
+    const auto uv = [&](ImVec2 point) {
+        return ImVec2{uv_min.x + (point.x - image_area.min.x) / image_area.width() * (uv_max.x - uv_min.x),
+                      uv_min.y + (point.y - image_area.min.y) / image_area.height() * (uv_max.y - uv_min.y)};
+    };
+    draw_coverage(mask_area, resolution, runs, [&](rect row, unsigned alpha) {
+        row.min = {std::max(row.min.x, image_area.min.x), std::max(row.min.y, image_area.min.y)};
+        row.max = {std::min(row.max.x, image_area.max.x), std::min(row.max.y, image_area.max.y)};
+        image(value, row, uv(row.min), uv(row.max), IM_COL32(255, 255, 255, alpha));
+    });
 }
 
 draw_clip::draw_clip(const painter& target, rect area, bool intersect) : list_(&target.native()) {

@@ -28,6 +28,10 @@ struct mesh_vertex {
     color tint = rgba(255, 255, 255);
 };
 
+// One horizontal run of equal coverage in a rasterized vector shape.
+struct coverage_run { unsigned char x, y, length, alpha; };
+struct gradient_stop { float position; color tint; };
+
 class painter {
     ImDrawList* list_;
 public:
@@ -37,6 +41,7 @@ public:
     void fill_rect(rect area, color value, corners radius = {}) const;
     void stroke_rect(rect area, color value, corners radius = {}, float thickness = 1.f) const;
     void gradient(rect area, color first, color last, axis direction = axis::vertical, corners radius = {}) const;
+    void gradient(rect area, std::span<const gradient_stop> stops, float angle_degrees, corners radius = {}) const;
     void drop_shadow(rect area, shadow value, corners radius = {}) const;
     void box(rect area, const box_style& value) const;
     void arc(ImVec2 center, float radius, float start, float end, color value, float thickness = 1.f, unsigned segments = 0) const;
@@ -51,6 +56,9 @@ public:
     void text(ImVec2 position, std::string_view value, color tint) const;
     void text(rect area, std::string_view value, color tint, align horizontal, align vertical = align::center) const;
     void image(texture value, rect area, ImVec2 uv_min = {}, ImVec2 uv_max = {1.f, 1.f}, color tint = rgba(255, 255, 255), float radius = 0.f) const;
+    void coverage(rect area, ImVec2 resolution, std::span<const coverage_run> runs, color tint) const;
+    void masked_image(texture value, rect image_area, ImVec2 uv_min, ImVec2 uv_max, rect mask_area,
+                      ImVec2 resolution, std::span<const coverage_run> runs) const;
 };
 
 class draw_clip : detail::scope {

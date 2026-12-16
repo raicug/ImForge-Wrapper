@@ -184,15 +184,17 @@ bool checkbox(const char* name, bool& value, ImVec2 size, const control_style& s
     if (item.pressed) value = !value;
     if (!item.visible) return item.pressed;
     painter draw;
-    const float side = std::max(1.f, std::min({18.f, item.bounds.height() - 4.f, item.bounds.width()}));
+    const float preferred = s.check_size > 0.f ? s.check_size : std::min(18.f, item.bounds.height() - 4.f);
+    const float side = std::max(1.f, std::min({preferred, item.bounds.height(), item.bounds.width()}));
     const rect box = rect::from_size({item.bounds.min.x, item.bounds.center().y - side * .5f}, {side, side});
     draw.fill_rect(box, value ? s.accent : interaction_fill(item, s), std::min(s.rounding, 4.f));
-    if (!value) draw.stroke_rect(box.inset(.5f), s.border, std::min(s.rounding, 4.f));
+    if (!value && s.border_width > 0.f)
+        draw.stroke_rect(box.inset(s.border_width * .5f), s.border, std::min(s.rounding, 4.f), s.border_width);
     if (value) {
         const std::array<ImVec2, 3> tick{{{box.min.x + side * .22f, box.min.y + side * .51f},
                                         {box.min.x + side * .43f, box.min.y + side * .72f},
                                         {box.min.x + side * .79f, box.min.y + side * .29f}}};
-        draw.stroke(tick, rgba(255, 255, 255), false, 1.8f);
+        if (s.check_thickness > 0.f) draw.stroke(tick, s.check, false, s.check_thickness);
     }
     draw.text({{box.max.x + s.padding.x * .7f, item.bounds.min.y}, item.bounds.max}, text, s.text, align::start);
     focus_ring(draw, item, s);

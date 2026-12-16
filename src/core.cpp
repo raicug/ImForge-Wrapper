@@ -1,4 +1,4 @@
-#include <imforge/core.hpp>
+#include <imforge/animation.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -72,6 +72,71 @@ float approach(float value, float target, float rate, float dt) noexcept {
 float animation::update(float target, float rate) noexcept {
     value = approach(value, target, rate, ImGui::GetIO().DeltaTime);
     return value;
+}
+
+float ease(easing curve, float progress) noexcept {
+    const float t = unit(progress);
+    switch (curve) {
+    case easing::ease_in: return t * t;
+    case easing::ease_out: return t * (2.f - t);
+    case easing::ease_in_out: return t * t * (3.f - 2.f * t);
+    case easing::linear: return t;
+    }
+    return t;
+}
+
+ImVec2 interpolate(ImVec2 from, ImVec2 to, float progress) noexcept {
+    const float t = unit(progress);
+    return {std::lerp(from.x, to.x, t), std::lerp(from.y, to.y, t)};
+}
+
+tween::tween(float initial) noexcept { reset(initial); }
+
+void tween::reset(float value) noexcept {
+    if (!std::isfinite(value)) return;
+    value_ = from_ = target_ = value;
+    elapsed_ = duration_ = 0.0;
+    playback_ = playback::once;
+    running_ = false;
+}
+
+void tween::to(float target, float seconds, easing curve) noexcept {
+    if (playback_ == playback::once && target == target_ && std::isfinite(seconds) && seconds > 0.f) return;
+    play(value_, target, seconds, curve);
+}
+
+void tween::play(float from, float to, float seconds, easing curve, playback mode) noexcept {
+    if (!std::isfinite(from) || !std::isfinite(to)) return;
+    if (!std::isfinite(seconds) || seconds <= 0.f || from == to) {
+        reset(to);
+        return;
+    }
+    value_ = from_ = from;
+    target_ = to;
+    elapsed_ = 0.0;
+    duration_ = seconds;
+    curve_ = curve;
+    playback_ = mode;
+    running_ = true;
+}
+
+float tween::advance(float seconds) noexcept {
+    if (!running_ || !std::isfinite(seconds) || seconds <= 0.f) return value_;
+    elapsed_ += seconds;
+    if (playback_ == playback::once && elapsed_ >= duration_) {
+        value_ = target_;
+        running_ = false;
+        return value_;
+    }
+    const double cycle = playback_ == playback::ping_pong ? duration_ * 2.0 : duration_;
+    if (playback_ != playback::once) elapsed_ = std::fmod(elapsed_, cycle);
+    const double phase = elapsed_ > duration_ ? cycle - elapsed_ : elapsed_;
+    value_ = std::lerp(from_, target_, ease(curve_, static_cast<float>(phase / duration_)));
+    return value_;
+}
+
+float tween::update() noexcept {
+    return ImGui::GetCurrentContext() ? advance(ImGui::GetIO().DeltaTime) : value_;
 }
 
 window::window(const char* name, bool* open, ImGuiWindowFlags flags) : visible_(ImGui::Begin(name, open, flags)) {}

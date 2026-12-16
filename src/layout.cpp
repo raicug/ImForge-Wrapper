@@ -4,6 +4,20 @@
 #include <cmath>
 
 namespace imforge {
+
+axis_bounds constrain_axis(float start, float size, float before, float after, pin mode, float minimum) noexcept {
+    const float delta = after - before;
+    switch (mode) {
+        case pin::end: return {start + delta, size};
+        case pin::center: return {start + delta * .5f, size};
+        case pin::stretch: return {start, std::max(minimum, size + delta)};
+        case pin::scale:
+            if (before > 0.f) return {start * after / before, std::max(minimum, size * after / before)};
+            break;
+        case pin::start: break;
+    }
+    return {start, size};
+}
 namespace {
 float nonnegative(float x) noexcept { return std::isfinite(x) ? std::max(0.f, x) : 0.f; }
 float offset(float space, align mode) noexcept {

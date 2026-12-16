@@ -14,11 +14,14 @@ struct control_style {
     color text = rgba(237, 239, 243);
     color muted = rgba(143, 150, 163);
     color accent = rgba(86, 153, 255);
+    color check = rgba(255, 255, 255); // tick drawn on a checked box
     color track = rgba(38, 42, 50);
     float height = 30.f;
     float rounding = 5.f;
     float border_width = 1.f;
     ImVec2 padding{10.f, 6.f};
+    float check_size = 0.f; // zero keeps the default size based on the row height
+    float check_thickness = 1.8f;
 
     static control_style from(const theme& value) noexcept;
 };

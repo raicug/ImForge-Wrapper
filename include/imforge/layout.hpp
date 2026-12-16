@@ -9,6 +9,10 @@ namespace imforge {
 rect aligned(rect area, ImVec2 size, align horizontal = align::start, align vertical = align::start) noexcept;
 rect grid_cell(rect area, unsigned columns, unsigned rows, unsigned column, unsigned row, ImVec2 gap = {}) noexcept;
 
+enum class pin { start, center, end, stretch, scale };
+struct axis_bounds { float start, size; };
+axis_bounds constrain_axis(float start, float size, float before, float after, pin mode, float minimum = 0.f) noexcept;
+
 struct flex_item {
     float basis{};
     float grow{};
