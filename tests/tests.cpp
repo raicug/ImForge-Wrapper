@@ -148,6 +148,12 @@ void geometry() {
 struct state {
     int clicks{};
     bool checked{};
+    bool tick_visible{};
+    control_style check_style{};
+    notifications queue;
+    int pinned = -1;
+    rect plot{};
+    int graph_hover = -1;
     bool switched{};
     bool radio_selected{};
     bool disabled_value{};
@@ -157,6 +163,8 @@ struct state {
     float dial = .4f;
     int segment = 0;
     int combo_index = 0;
+    rect search_bounds{};
+    std::array<char, 32> query{};
     std::array<char, 64> text{};
     key_binding binding{};
     std::array<rect, 12> bounds{};
@@ -179,7 +187,16 @@ void draw(state& s) {
     if (button("Click##button", {150.f, 28.f})) ++s.clicks;
     s.bounds[0] = last_rect();
     panel.place(ImVec2{12.f, 52.f});
-    checkbox("Check", s.checked, {150.f, 28.f});
+    auto& tick_vertices = ImGui::GetWindowDrawList()->VtxBuffer;
+    const int first = tick_vertices.Size;
+    s.check_style.check = rgba(231, 27, 178);
+    checkbox("Check", s.checked, {150.f, 28.f}, s.check_style);
+    s.tick_visible = false;
+    for (int i = first; i < tick_vertices.Size; ++i) {
+        const auto ink = tick_vertices[i].col;
+        if ((ink & ~IM_COL32_A_MASK) == (s.check_style.check & ~IM_COL32_A_MASK) && (ink & IM_COL32_A_MASK))
+            s.tick_visible = true;
+    }
     s.bounds[1] = last_rect();
     panel.place(ImVec2{12.f, 92.f});
     toggle("Toggle", s.switched, {150.f, 28.f});
@@ -218,6 +235,14 @@ void draw(state& s) {
     keybind("Shortcut", s.binding, {220.f, 32.f});
     s.bounds[11] = last_rect();
 
+    panel.place(ImVec2{480.f, 300.f});
+    search_combo("##search", choices, s.combo_index, s.query, 180.f);
+    s.search_bounds = last_rect();
+    panel.place(ImVec2{480.f, 400.f});
+    const float samples[]{2.f, 2.f, 2.f};
+    s.graph_hover = graph("samples", samples, s.pinned, {180.f, 90.f});
+    s.plot = last_rect();
+    s.queue.draw();
     const painter p;
     const int before = p.native().VtxBuffer.Size;
     const rect tile = panel.screen(rect::from_size({280.f, 12.f}, {180.f, 80.f}));
@@ -310,6 +335,29 @@ public:
 void widgets() {
     harness h;
     h.frames(3);
+    const auto paper = theme::preset(palette::paper);
+    const auto scaled = paper.scaled(1.5f);
+    check(near(scaled.padding.x, paper.padding.x * 1.5f) && scaled.accent == paper.accent, "scale theme dimensions");
+    check(near(paper.scaled(0.f).rounding, paper.rounding), "ignore invalid scale");
+    check(grid_columns(0, 70, 4, 8) == 1 && grid_columns(218, 70, 4, 8) == 3 &&
+          grid_columns(900, 70, 4, 0) == 0, "responsive column breakpoints");
+    h.data.queue.push("Saved", paper.success, .05f);
+    h.frame();
+    check(h.data.queue.size() == 1, "notification survives a frame");
+    h.frames(5);
+    check(h.data.queue.size() == 0, "notification expires");
+    h.click(h.data.plot.center());
+    check(h.data.graph_hover == 1 && h.data.pinned == 1, "constant graph hover and pin");
+    h.click(h.data.search_bounds.center());
+    h.frames(3);
+    ImGui::GetIO().AddInputCharactersUTF8("hRE");
+    h.frames();
+    check(std::strcmp(h.data.query.data(), "hRE") == 0, "search combo focuses the filter");
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+    h.frames();
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+    h.frames();
+    check(h.data.combo_index == 2 && h.data.query[0] == 0, "Enter selects first matching label and clears query");
     tween timed;
     timed.to(1.f, ImGui::GetIO().DeltaTime * 2.f, easing::linear);
     const float halfway = timed.update();
@@ -325,6 +373,19 @@ void widgets() {
     check(h.data.clicks == 1, "button click");
     h.click(h.data.bounds[1].center());
     check(h.data.checked, "checkbox click");
+    h.frames(14);
+    h.click(h.data.bounds[1].center());
+    check(!h.data.checked && h.data.tick_visible, "tick remains visible during fade out");
+    h.frames(14);
+    check(!h.data.tick_visible, "tick disappears after fade");
+    h.data.check_style.blend = .5f;
+    h.frame();
+    check(h.data.tick_visible && !h.data.checked, "manual blend only affects drawing");
+    h.data.check_style.blend = -1.f;
+    h.data.check_style.animation.duration = 0.f;
+    h.data.checked = true;
+    h.frame();
+    check(h.data.tick_visible, "zero duration shows tick immediately");
     h.click(h.data.bounds[2].center());
     check(h.data.switched, "toggle click");
     h.click(h.data.bounds[3].center());
@@ -340,6 +401,12 @@ void widgets() {
     check(h.data.low > .25f && near(h.data.high, .8f), "low range handle");
     h.drag({r.min.x + 170.f, r.center().y}, {r.max.x - 11.f, r.center().y});
     check(h.data.high > .95f && h.data.low < h.data.high, "high range handle");
+    h.data.low = h.data.high = 1.f;
+    h.drag({r.max.x - 10.f, r.center().y}, r.center());
+    check(near(h.data.low, .5f) && h.data.high == 1.f, "split overlapping handles at maximum");
+    h.data.low = h.data.high = 0.f;
+    h.drag({r.min.x + 10.f, r.center().y}, r.center());
+    check(h.data.low == 0.f && near(h.data.high, .5f), "split overlapping handles at minimum");
     const rect k = h.data.bounds[7];
     h.drag(k.center(), {k.center().x, k.center().y - 40.f});
     check(h.data.dial > .55f, "knob drag");

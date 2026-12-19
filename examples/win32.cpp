@@ -20,6 +20,12 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         resize_height = HIWORD(lparam);
         return 0;
     }
+    if (message == WM_DPICHANGED) {
+        const auto* bounds = reinterpret_cast<const RECT*>(lparam);
+        SetWindowPos(window, nullptr, bounds->left, bounds->top, bounds->right - bounds->left,
+                     bounds->bottom - bounds->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
     if (message == WM_DESTROY) {
         PostQuitMessage(0);
         return 0;
@@ -90,7 +96,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int show) {
         ImGui::CreateContext();
         ImGui::GetIO().IniFilename = nullptr;
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-        imforge::theme{}.apply();
+#ifdef IMGUI_HAS_DOCK
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+#endif
+        if (GetFileAttributesW(L"C:/Windows/Fonts/segoeui.ttf") != INVALID_FILE_ATTRIBUTES)
+            ImGui::GetIO().Fonts->AddFontFromFileTTF("C:/Windows/Fonts/segoeui.ttf", 16.f);
         const bool platform = ImGui_ImplWin32_Init(hwnd);
         const bool renderer = platform && ImGui_ImplDX11_Init(gfx.device.Get(), gfx.context.Get());
         if (renderer) {
@@ -115,15 +125,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int show) {
                 }
                 ImGui_ImplDX11_NewFrame();
                 ImGui_ImplWin32_NewFrame();
+                prepare_demo(ImGui_ImplWin32_GetDpiScaleForHwnd(hwnd));
                 ImGui::NewFrame();
-                draw_demo(motion);
+                draw_demo(motion, smoke ? static_cast<int>(frames) : -1);
                 ImGui::Render();
                 constexpr float clear[]{.055f, .06f, .075f, 1.f};
                 gfx.context->OMSetRenderTargets(1, gfx.target.GetAddressOf(), nullptr);
                 gfx.context->ClearRenderTargetView(gfx.target.Get(), clear);
                 ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
                 if (FAILED(gfx.swap->Present(smoke ? 0 : 1, 0))) { ok = false; break; }
-                if (smoke && ++frames == 5) break;
+                if (smoke && ++frames == 40) break;
             }
             ImGui_ImplDX11_Shutdown();
         } else ok = false;

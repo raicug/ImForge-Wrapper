@@ -22,6 +22,10 @@ struct control_style {
     ImVec2 padding{10.f, 6.f};
     float check_size = 0.f; // zero keeps the default size based on the row height
     float check_thickness = 1.8f;
+    float blend = -1.f; // 0..1 overrides the drawn toggle, tick or slider position, for animating it
+
+    motion_settings animation{};
+    float scale = 1.f;
 
     static control_style from(const theme& value) noexcept;
 };
@@ -57,6 +61,9 @@ bool input(const char* label, std::span<char> buffer, const char* hint = nullptr
            ImGuiInputTextFlags flags = 0, const control_style& appearance = {});
 bool combo(const char* label, std::span<const char* const> options, int& selected, float width = 0.f,
            const control_style& appearance = {});
+bool search_combo(const char* label, std::span<const char* const> options, int& selected,
+                  std::span<char> filter, float width = 0.f, const control_style& appearance = {});
+
 struct key_binding {
     ImGuiKeyChord chord{};
     bool capturing{};

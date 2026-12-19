@@ -132,6 +132,28 @@ public:
     style& var(ImGuiStyleVar index, ImVec2 value);
 };
 
+enum class easing {
+    linear, ease_in, ease_out, ease_in_out,
+    sine_in, sine_out, sine_in_out,
+    cubic_in, cubic_out, cubic_in_out,
+    expo_in, expo_out, expo_in_out,
+    back_in, back_out, back_in_out,
+    elastic_in, elastic_out, elastic_in_out,
+    bounce_in, bounce_out, bounce_in_out,
+    hold,
+    quad_in_out,
+    quart_in, quart_out, quart_in_out,
+    quint_in, quint_out, quint_in_out,
+    circ_in, circ_out, circ_in_out
+};
+
+struct motion_settings {
+    float duration = .16f; // seconds, zero disables transitions
+    easing curve = easing::cubic_out;
+};
+
+enum class palette { graphite, paper, lagoon };
+
 struct theme {
     color background = rgba(15, 16, 19);
     color surface = rgba(24, 26, 31);
@@ -144,6 +166,17 @@ struct theme {
     ImVec2 padding{10.f, 8.f};
     ImVec2 spacing{8.f, 6.f};
 
+    color success = rgba(56, 190, 142);
+    color warning = rgba(242, 176, 73);
+    color error = rgba(239, 100, 105);
+    float panel_rounding = -1.f;
+    float body_size = 0.f; // zero keeps the host font size
+    float heading_size = 22.f;
+    motion_settings motion{};
+    float scale = 1.f;
+
+    static theme preset(palette choice) noexcept;
+    theme scaled(float factor) const noexcept;
     void apply(ImGuiStyle& target) const noexcept;
     void apply() const noexcept;
 };

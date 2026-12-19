@@ -16,7 +16,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-On Windows, add `-DIMFORGE_BUILD_EXAMPLE=ON` to build the Win32/D3D11 example. Run `imforge_example.exe` to open it, or pass `--smoke` to render five frames on WARP without opening a visible window.
+On Windows, add `-DIMFORGE_BUILD_EXAMPLE=ON` to build the Win32/D3D11 example. Run `imforge_example.exe` to open it, or pass `--smoke` to render 40 frames covering all showcase pages on WARP without opening a visible window.
 
 For an existing application with its own ImGui CMake target:
 
@@ -28,7 +28,25 @@ target_link_libraries(my_app PRIVATE imforge::imforge)
 
 Set the target name to match the application's target if it differs. When supplying `IMFORGE_IMGUI_DIR`, the build creates a core-only ImGui target; it does not compile platform or renderer backends unless the example is enabled. Ensure only one ImGui instance is linked into the application.
 
-Without CMake, compile the four files in `src/` alongside your existing Dear ImGui build and add `include/` to the include path.
+Without CMake, compile the five files in `src/` alongside your existing Dear ImGui build and add `include/` to the include path.
+
+## Installing 1.x
+
+Run `cmake --install build --config Release --prefix /path/to/prefix` and add that prefix to the consuming project's `CMAKE_PREFIX_PATH`. Define your ImGui target first. The package only distributes Imforge.
+
+```cmake
+set(IMFORGE_IMGUI_TARGET my_imgui)
+find_package(imforge 1 CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE imforge::imforge)
+```
+
+Use the same ImGui version, compile definitions, runtime and ABI for the library and application. Rebuild the static library after changing those settings. The 1.x source compatibility policy covers documented public functions and named fields. New fields may be appended. Binary layout and internal implementation details can change. Set `IMFORGE_INSTALL=OFF` to omit install rules when embedding.
+
+## Component studio
+
+Run the Win32 example to open **Gallery**. Filter the list, try a control, adjust its appearance and copy its minimal C++ example. Snippets assume the umbrella header, an active window and `using namespace imforge;`. **Appearance** changes the live palette, typography, spacing, rounding, zoom and control motion. **Layout** demonstrates wrapping groups and weighted flex. **Motion** has replayable easing, keyframes and spring controls. Pass `--motion` to start there.
+
+**Render** is a settings and custom drawing example. **Monitor** records the last 120 frame durations. Click the graph to pause and inspect a sample. Move the tools to either edge or float them in a separate ImGui window. The table scrolls independently.
 
 ## Usage
 
@@ -101,7 +119,58 @@ slider("Exposure", state.exposure, 0.f, 2.f, {268.f, 44.f});
 | `layout.hpp` | Local regions, alignment, grids, weighted flex with min/max, grow/shrink, spacing and justification |
 | `draw.hpp` | Filled/stroked rectangles with independent corners, gradients, layered shadows, circles, ellipses, lines, arcs, clipped text, textures, vector paths, triangulated shapes, colored/textured meshes and draw-list clipping |
 | `widgets.hpp` | Custom buttons, selectable rows, checks, radio buttons, switches, sliders, ranges, knobs, segmented controls, progress and key capture; native combo, multiselect, text/drag inputs and color editors |
+| `components.hpp` | Headings, delayed tooltips, notifications, skeletons, interactive graphs, responsive grids, tables, navigation and panels |
 | `imforge.hpp` | All public headers |
+
+### Theming, DPI and automatic motion
+
+Apply the theme before `ImGui::NewFrame()`. Scale from a fixed base each frame to avoid accumulating zoom. A zero body size leaves the host font size unchanged. The Win32 example uses the monitor DPI multiplied by the user zoom and uses Segoe UI when present.
+
+```cpp
+auto base = imforge::theme::preset(imforge::palette::lagoon);
+base.body_size = 16.f;
+base.panel_rounding = 10.f;
+base.accent = imforge::rgba(77, 211, 179);
+base.motion = {.18f, imforge::easing::cubic_out};
+auto current = base.scaled(1.25f);
+current.apply();
+auto controls = imforge::control_style::from(current);
+```
+
+Presets include `graphite`, `paper` and `lagoon`. Pass the resulting style to custom controls. The default argument uses the built-in style. Use zero for automatic control height. Explicit sizes and painter coordinates are pixels. Scale custom dimensions with `current.scale`.
+
+Control transitions use stable item IDs and the current window's ImGui storage. Use stable IDs for dynamic lists to avoid accumulating entries. Hover, press, focus and selection interpolate separately. Dragging snaps sliders to the pointer. Model values and return values change immediately. Set `controls.animation.duration = 0.f` to disable automatic transitions. Set `controls.blend` to a normalized position to drive a checkbox, switch or single slider manually. A negative value restores automatic motion.
+
+### Components
+
+```cpp
+using namespace imforge;
+static int chosen = 0;
+static char filter[64]{};
+static notifications messages;
+const char* cities[]{"Oslo", "Paris", "Tokyo"};
+card("Destination", [&] {
+    if (search_combo("City", cities, chosen, filter))
+        messages.push("Destination updated", theme{}.success);
+    tooltip("Type to filter cities", .35f);
+});
+messages.draw();
+```
+
+Press Enter to select the first result. The filter is caller-owned and matches visible labels without ASCII case sensitivity. Draw each notification queue once per frame. The latest five messages are retained until expiry. Use `skeleton` for loading placeholders. Pass finite samples and a persistent index to `graph`. A value of -1 means no pinned sample. Click or use the arrow keys to pin. The return value is the hovered index or -1.
+
+Use `sidebar` or `segmented` with the same options and selected index. Use `dock_panel` with a persistent `dock_side` for left, right and floating positions on standard ImGui. With the docking branch, enable `ImGuiConfigFlags_DockingEnable` and submit `dockspace` in the host window before its dockable windows.
+
+```cpp
+responsive_grid("Layout", 6, 180.f, [&](int i) {
+    card("Channel", [&] {
+        ImGui::Text("Channel %d", i + 1);
+        skeleton({-1, 18});
+    });
+});
+```
+
+The grid wraps at the minimum width and always provides at least one column for nonempty input. For content-sized items use a scoped `row` and call `add(callback, next_width)` per group. The width is a wrap hint. Use `column(callback, gap)` for vertical groups, `scroll(name, size, callback)` to bound content and `data_table(name, headers, row_count, cell, height)` for equal-height rows with clipping. The cell callback takes a row and column index. A positive table height enables scrolling and freezes the header. See [the gallery and monitor](examples/gallery.hpp) for complete examples.
 
 ### Layout and drawing
 

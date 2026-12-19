@@ -387,6 +387,44 @@ style& style::var(ImGuiStyleVar index, ImVec2 value) {
     return *this;
 }
 
+theme theme::preset(palette choice) noexcept {
+    theme t;
+    if (choice == palette::paper) {
+        t.background = rgba(247,246,242);
+        t.surface = rgba(232,231,226);
+        t.elevated = rgba(215,216,213);
+        t.border = rgba(180,182,180);
+        t.text = rgba(26,31,40);
+        t.muted = rgba(80,89,99);
+        t.accent = rgba(42,91,190);
+        t.success = rgba(18,117,86);
+        t.warning = rgba(157,91,12);
+        t.error = rgba(182,43,60);
+    } else if (choice == palette::lagoon) {
+        t.background = rgba(12,24,29);
+        t.surface = rgba(21,39,46);
+        t.elevated = rgba(31,55,62);
+        t.border = rgba(51,77,83);
+        t.text = rgba(229,246,243);
+        t.muted = rgba(145,177,182);
+        t.accent = rgba(77,211,179);
+    }
+    return t;
+}
+
+theme theme::scaled(float factor) const noexcept {
+    theme t = *this;
+    if (!std::isfinite(factor) || factor <= 0.f) return t;
+    t.padding = {padding.x * factor, padding.y * factor};
+    t.spacing = {spacing.x * factor, spacing.y * factor};
+    t.rounding *= factor;
+    if (panel_rounding >= 0.f) t.panel_rounding *= factor;
+    t.scale *= factor;
+    t.heading_size *= factor;
+    t.body_size *= factor;
+    return t;
+}
+
 void theme::apply(ImGuiStyle& s) const noexcept {
     const auto set = [&](ImGuiCol index, color value) { s.Colors[index] = ImGui::ColorConvertU32ToFloat4(value); };
     s.WindowPadding = padding;
@@ -394,6 +432,8 @@ void theme::apply(ImGuiStyle& s) const noexcept {
     s.ItemSpacing = spacing;
     s.ItemInnerSpacing = {spacing.x * .75f, spacing.y};
     s.WindowRounding = s.ChildRounding = s.FrameRounding = s.PopupRounding = s.GrabRounding = s.TabRounding = rounding;
+    if (panel_rounding >= 0.f) s.WindowRounding = s.ChildRounding = s.PopupRounding = panel_rounding;
+    if (body_size > 0.f) s.FontSizeBase = body_size;
     s.WindowBorderSize = s.ChildBorderSize = s.PopupBorderSize = 1.f;
     s.FrameBorderSize = 0.f;
     set(ImGuiCol_Text, text);

@@ -7,20 +7,6 @@
 
 namespace imforge {
 
-enum class easing {
-    linear, ease_in, ease_out, ease_in_out,
-    sine_in, sine_out, sine_in_out,
-    cubic_in, cubic_out, cubic_in_out,
-    expo_in, expo_out, expo_in_out,
-    back_in, back_out, back_in_out,
-    elastic_in, elastic_out, elastic_in_out,
-    bounce_in, bounce_out, bounce_in_out,
-    hold,
-    quad_in_out,
-    quart_in, quart_out, quart_in_out,
-    quint_in, quint_out, quint_in_out,
-    circ_in, circ_out, circ_in_out
-};
 enum class playback { once, repeat, ping_pong };
 
 float ease(easing curve, float progress) noexcept;
